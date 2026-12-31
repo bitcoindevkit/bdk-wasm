@@ -65,6 +65,47 @@ yarn add @bitcoindevkit/bdk-wallet-node
 
 With no direct access to the file system, persistence cannot be handled by BDK directly. Instead, an in memory wallet must be used in the WASM environment, and the data must be exported using `wallet.take_staged()`. This will export the changeset for the updates to the wallet state, which must then be merged with current wallet state in JS (will depend on your persistence strategy). The persisted `ChangeSet` can be passed to `wallet.load()` to recover the wallet.
 
+For example, a browser app can keep the changeset in `localStorage` and restore the wallet on the next page load:
+
+```javascript
+import { ChangeSet, Wallet, seed_to_descriptor } from "@bitcoindevkit/bdk-wallet-web";
+
+const STORAGE_KEY = "bdk-wasm-changeset";
+
+// Export the changes staged since the last call and merge them into the persisted state.
+function persistChanges(wallet) {
+    const changeset = wallet.take_staged();
+    if (!changeset) return;
+
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored) {
+        const persisted = ChangeSet.from_json(stored);
+        persisted.merge(changeset);
+        localStorage.setItem(STORAGE_KEY, persisted.to_json());
+    } else {
+        localStorage.setItem(STORAGE_KEY, changeset.to_json());
+    }
+}
+
+// Restore a previously persisted wallet, or create and persist a new one.
+function loadOrCreateWallet() {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored) return Wallet.load(ChangeSet.from_json(stored));
+
+    const seed = new Uint8Array(32).fill(1);
+    const descriptors = seed_to_descriptor(seed, "testnet", "p2wpkh");
+    const wallet = Wallet.create("testnet", descriptors.external, descriptors.internal);
+    persistChanges(wallet);
+    return wallet;
+}
+
+const wallet = loadOrCreateWallet();
+console.log(wallet.reveal_next_address("external").address.to_string());
+persistChanges(wallet);
+```
+
+Call `persistChanges()` again after syncing or after a transaction is applied, so no state update is lost if the page is closed.
+
 #### Network access is limited to http(s)
 
 This essentially means the library only supports [Esplora](https://github.com/blockstream/esplora/blob/master/API.md) as blockchain client. Both RPC and Electrum clients require sockets and will not work for BDK in a WASM environment out of the box.
